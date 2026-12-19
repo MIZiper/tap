@@ -57,13 +57,57 @@
             "group": "build"
         },
         {
-            "label": "TC: PostgreSQL",
+            "label": "RDB: PostgreSQL",
             "type": "shell",
             "problemMatcher": [],
             "options": {
                 
             },
-            "command": "podman run -it --rm --name tc_postgres -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=password -e POSTGRES_DB=tc -p 5430:5432 -v ./rdb/tc-backend/tc/db/:/docker-entrypoint-initdb.d/ docker.io/library/postgres"
+            "command": "podman run -it --rm --name tc_postgres -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=password -e POSTGRES_DB=tc -p 5430:5432 docker.io/library/postgres"
+        },
+        {
+            "label": "RDB: backend",
+            "type": "shell",
+            "problemMatcher": ["$python"],
+            "options": {
+                "env": {
+                    "POSTGRES_PORT": "5430",
+                    "KEYCLOAK_URL": "http://localhost:8080",
+                    "KEYCLOAK_URL_PUBLIC": "http://localhost:8080",
+                    "KEYCLOAK_REALM": "master",
+                    "KEYCLOAK_CLIENT_ID": "miz",
+                    "TC_TAG_PROVIDER": "local",
+                    "TC_METAHUB": "localhost:8033"
+                }
+            },
+            "command": "until pg_isready -h localhost -p 5430; do echo 'Waiting for Postgres...'; sleep 1; done && cd rdb/rdb-backend && uv run uvicorn --port=8030 rdb.main:app"
+        },
+        {
+            "label": "RDB: frontend",
+            "type": "shell",
+            "problemMatcher": ["$tsc"],
+            "options": {
+                "env": {
+                    "VITE_API_PORT": "8030"
+                }
+            },
+            "command": "until /bin/nc -z localhost 8030; do sleep 1; done && pnpm --filter @mizip/rdb run dev --port 5130 --open"
+        },
+        {
+            "label": "RDB",
+            "dependsOrder": "parallel",
+            "dependsOn": [
+                "RDB: PostgreSQL",
+                "RDB: backend",
+                "RDB: frontend"
+            ],
+            "group": "build"
+        },
+        {
+            "label": "TC: PostgreSQL",
+            "type": "shell",
+            "problemMatcher": [],
+            "command": "podman run -it --rm --name tc_core_postgres -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=password -e POSTGRES_DB=tc -p 5430:5432 docker.io/library/postgres"
         },
         {
             "label": "TC: backend",
@@ -75,10 +119,12 @@
                     "KEYCLOAK_URL": "http://localhost:8080",
                     "KEYCLOAK_URL_PUBLIC": "http://localhost:8080",
                     "KEYCLOAK_REALM": "master",
-                    "KEYCLOAK_CLIENT_ID": "miz"
+                    "KEYCLOAK_CLIENT_ID": "miz",
+                    "TC_TAG_PROVIDER": "local",
+                    "TC_AUTH_DISABLED": "true"
                 }
             },
-            "command": "until pg_isready -h localhost -p 5430; do echo 'Waiting for Postgres...'; sleep 1; done && uv run uvicorn --port=8030 tc.main:app"
+            "command": "until pg_isready -h localhost -p 5430; do echo 'Waiting for Postgres...'; sleep 1; done && cd rdb/tc-backend && uv run uvicorn --port=8030 tc.main:app"
         },
         {
             "label": "TC: frontend",
@@ -149,9 +195,9 @@
                 "MetaHub: PostgreSQL",
                 "MetaHub: backend",
                 "MetaHub: frontend",
-                "TC: PostgreSQL",
-                "TC: backend",
-                "TC: frontend"
+                "RDB: PostgreSQL",
+                "RDB: backend",
+                "RDB: frontend"
             ],
             "group": "build"
         },

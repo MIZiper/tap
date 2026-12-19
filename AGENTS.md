@@ -25,7 +25,7 @@ tap/
 └── tpl/          # tpl-backend/tpl-frontend，rsp-backend/rsp-frontend（暂缓）
 ```
 
-- 四个子模块都是独立 Git 仓库，根仓库只记录 submodule 指针。
+- `dac_core`、`dac_web`、`rdb`、`cat`、`tpl` 都是独立 Git 仓库，根仓库只记录 submodule 指针。
 - 修改子模块后，必须先在子模块内提交并推送，再回根仓库更新指针。不要在根仓库只改子模块文件而忘记提交子模块。
 - 不要从根仓库直接“修复”子模块的 Git 历史；跨仓库改动按子模块分别提交。
 - 根 `uv.lock`、`pnpm-lock.yaml` 属于协同开发配置。依赖或 workspace 变化后要同步更新并一起提交。
@@ -42,6 +42,7 @@ dac_core
 dac_web/backend
 rdb/mh-backend
 rdb/tc-backend
+rdb/rdb-backend
 ```
 
 不在根 workspace：
@@ -53,7 +54,7 @@ tpl/rsp-backend
 
 因此：
 
-- 根目录 `uv run ...` 只对上述四个成员可靠。
+- 根目录 `uv run ...` 只对上述成员可靠。
 - TPL/RSP 后端必须在各自目录执行，使用各自 `uv.lock`。
 - 新增跨包依赖时，先确认目标项目是否在根 workspace；调整 `[tool.uv.workspace].members` 与 `[tool.uv.sources]` 后重新 `uv lock`。
 - 根 `[tool.uv.sources]` 当前映射 `miz-dac`、`miz-dac-web`、`miz-metahub`、`miz-tc`，不要随意改成 PyPI 版本。
@@ -66,6 +67,7 @@ tpl/rsp-backend
 dac_web/dac-frontend   @mizip/dac_web
 rdb/mh-frontend        @mizip/metahub
 rdb/tc-frontend        @mizip/tc
+rdb/rdb-frontend       @mizip/rdb
 tpl/tpl-frontend       tpl-frontend
 ```
 
@@ -75,7 +77,7 @@ tpl/tpl-frontend       tpl-frontend
 tpl/rsp-frontend
 ```
 
-根 `overrides` 已为 `@mizip/dac_web`、`@mizip/metahub`、`@mizip/tc` 配置 `workspace:*`。下游新增依赖时应使用 `workspace:*`，不要复制源码：
+根 `overrides` 已为 `@mizip/dac_web`、`@mizip/metahub`、`@mizip/tc` 配置 `workspace:*`。下游新增依赖时应使用 `workspace:*`，不要复制源码（例如 `rdb/rdb-frontend` 依赖 `@mizip/tc`）：
 
 ```json
 {
@@ -129,7 +131,7 @@ tpl/rsp-frontend
 `dac_web`、`tpl` 的目标是成为 TC 实例。优先复用：
 
 - 节点 CRUD：`tc/routes/nodes/*`
-- 类型描述：`tc/content_types/registry.py`
+- 类型描述：`rdb-backend/rdb/content_types/registry.py`
 - 跨类型检索/聚合：`POST /api/nodes/query`、`POST /api/nodes/aggregate`
 - 文件：`/api/files`
 - 标签：MetaHub + `tc/services/metahub.py`
@@ -137,7 +139,7 @@ tpl/rsp-frontend
 
 扩展 TC 类型时：
 
-1. 后端在 `tc/content_types/registry.py` 新增 `TypeDescriptor`。
+1. 后端在 `rdb-backend/rdb/content_types/registry.py` 新增 `TypeDescriptor`。
 2. 用 `FieldSpec` 声明可检索/可聚合路径与稳定 `key`，这些 key 是跨类型比较的契约。
 3. 需要内容升级时提供 `upcast`。
 4. 前端在 `tc-frontend/src/modules/index.ts` 注册 `BaseProcessor`（viewer/editor/typeViewer）。
@@ -227,12 +229,12 @@ nodes:visibility:<name>
 ## 7.1 外部链接与 frozen
 
 - 用户在 TC 中创建统一的 `SourceItem.v00`，再从 `dac_web` / `tpl` 关联；source 类型（`dac_web.project`、`tpl.plan`、`tpl.log`）不提供给用户直接创建。
-- source 应用在 `PUT /api/nodes/{id}/source` 中带 `data_type`；TC 原子写入 source 字段并回填 `content_type`。解链时恢复 `SourceItem.v00`。
+- source 应用在 `PUT /api/nodes/{id}/source` 中带 `data_type`；RDB 应用在自己的 `rdb_source_links` / `rdb_contents` 表中原子写入 source 字段并回填 `data_type`。解链时恢复 `SourceItem.v00`。TC 核心包只保留基础 item，不包含这些 RDB 字段。
 - source 应用使用 `GET /api/nodes/source-candidates` 搜索未链接的 Source Item。
 - 关联后 TC 拥有发布元数据（标题、描述、标签、状态），应用不要回写这些字段；TC 详情页显示来源应用与跳转链接。
 - 已链接节点的 content 由 source 控制；只有 `nodes:edit_any` 可以在 TC 中直接修改。
 - TPL 的 `plan` 和 `log` 是两个独立链接、独立状态、独立 frozen。
-- frozen 判定：status ∈ `TC_FROZEN_STATUSES`；应用侧 `EXTERNAL_FROZEN_STATUSES` 作为 fallback。frozen 节点拒绝 `/push/data`（423）。
+- frozen 判定：status ∈ `RDB_FROZEN_STATUSES`（兼容 `TC_FROZEN_STATUSES`）；应用侧 `EXTERNAL_FROZEN_STATUSES` 作为 fallback。frozen 节点拒绝 `/push/data`（423）。
 - 已链接但外部状态不可确认时 fail-closed：项目只读，Save 与 Unlink 均被拒绝（423/503）；未链接资源不受影响。
 - `dac_web` frozen 时仍允许 Save As；Save As 不继承外部链接。
 - 外部状态接口统一为 `GET/PATCH /api/nodes/{id}/state` 与 `GET/PUT/DELETE /api/nodes/{id}/source`。
@@ -261,7 +263,7 @@ nodes:visibility:<name>
 ### TC
 
 - 启动时自动执行幂等 schema 并 seed `data_types`。
-- 内容类型在 `content_types/registry.py` 集中定义；不要为单个下游在路由中硬编码类型逻辑。
+- 内容类型在 `rdb-backend/rdb/content_types/registry.py` 集中定义；不要为单个下游在路由中硬编码类型逻辑。
 - 查询/聚合基于 `node_fields`，字段 key 是跨类型契约。
 - 文件上传后通过 `file_id` 关联节点，文件可见性继承节点。
 - 权限判断集中在 `auth/permissions.py` 和路由依赖中；新增路由必须复用这些依赖。
@@ -275,6 +277,8 @@ nodes:visibility:<name>
 ### TPL
 
 - 后端只存 JSONB 文档；plan/execution 的校验和行为主要在前端类注册表。
+- `tpl-frontend` 同时支持 Tauri 桌面模式：plan 和 log 各存一个 JSON 文件（`Foo.plan.json` / `Foo.log.json`），同名自动配对；桌面版没有文档列表、用户系统、发布流程和 TC 链接。数据层通过 `src/lib/data` 在 `HttpBackend` / `FileBackend` 之间切换。
+- 桌面构建：`cd tpl/tpl-frontend && pnpm desktop:dev` / `pnpm desktop:build`（portable exe，目标平台以 Windows 为主，需要 WebView2）。
 - `required_executions = 0` 表示不计次数/无目标；计划甘特图会省略该步骤。
 - 前端支持离线 JSON 导入导出；没有后端同步队列。
 - 暂停/紧急转移会拆分 run，具体规则见 `tpl/AGENTS.md`；改动前先读该文件。

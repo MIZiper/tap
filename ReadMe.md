@@ -10,7 +10,7 @@ TAP 是一个“多应用协同开发”仓库：每个应用都可以独立运�
 | `dac_web` | `miz-dac_web` / `@mizip/dac_web` | FastAPI + Svelte 5 | DAC 网页版：分析会话、项目存储、可视化、Keycloak | 依赖 `dac_core` |
 | `rdb` | `miz-metahub` / `@mizip/metahub` | FastAPI + Svelte 5 | MetaHub：标签、分类、下游节点登记 | 被 `tc` 调用 |
 | `rdb` | `miz-tc` / `@mizip/tc` | FastAPI + Svelte 5 | TC（TemplateClient）：通用类型化资源存储、检索、聚合、文件、权限、审阅 | 可作为下游应用的数据层 |
-| `tpl` | `tpl-backend` / `tpl-frontend` | FastAPI + Svelte 5 | 测试计划与执行记录 | 当前独立 |
+| `tpl` | `tpl-backend` / `tpl-frontend` | FastAPI + Svelte 5 / Tauri 2 | 测试计划与执行记录（Web + 便携桌面版） | 当前独立 |
 | `tpl` | `rsp-backend` / `rsp-frontend` | FastAPI + Svelte 5 | 风险 / 方案 / 项目 FMEA 管理 | 当前暂缓开发 |
 
 > `rsp` 目前没有开发计划，文档中仅保留端口与目录信息，不作为当前工作重点。
@@ -56,6 +56,7 @@ dac_core
 dac_web/backend
 rdb/mh-backend
 rdb/tc-backend
+rdb/rdb-backend
 ```
 
 不在根 uv workspace 内：
@@ -75,6 +76,7 @@ tpl/rsp-backend
 dac_web/dac-frontend   @mizip/dac_web
 rdb/mh-frontend        @mizip/metahub
 rdb/tc-frontend        @mizip/tc
+rdb/rdb-frontend       @mizip/rdb
 tpl/tpl-frontend       tpl-frontend
 ```
 
@@ -84,7 +86,7 @@ tpl/tpl-frontend       tpl-frontend
 tpl/rsp-frontend
 ```
 
-根 `overrides` 已为 `@mizip/dac_web`、`@mizip/metahub`、`@mizip/tc` 预置了 `workspace:*`，但当前只有 `@mizip/tc` 实际依赖 `@mizip/metahub`。
+根 `overrides` 已为 `@mizip/dac_web`、`@mizip/metahub`、`@mizip/tc` 预置了 `workspace:*`；当前 `@mizip/rdb` 实际依赖 `@mizip/tc`。
 
 ## 固定开发端口
 
@@ -174,17 +176,27 @@ VITE_API_PORT=8031 pnpm run dev --port 5131
 在 `rdb/` 下使用 VS Code 任务：
 
 - MetaHub：`(MetaHub) PostgreSQL`、`(MetaHub) backend`、`(MetaHub) frontend`，或组合任务 `MetaHub`
-- TC：`(TClient) PostgreSQL`、`(TClient) backend`、`(TClient) frontend`，或组合任务 `TClient`
+- RDB：`(RDB) PostgreSQL`、`(RDB) backend`、`(RDB) frontend`，或组合任务 `RDB`
 - 两者一起：`Full MHC`
+
+RDB 是独立下游应用，依赖可发布的 TC 核心包（`miz-tc` / `@mizip/tc`）。
 
 手动等价命令：
 
 ```bash
-# TC
-cd rdb/tc-backend
+# RDB
+cd rdb/rdb-backend
 POSTGRES_PORT=5430 \
 KEYCLOAK_URL=http://localhost:8080 KEYCLOAK_URL_PUBLIC=http://localhost:8080 \
 KEYCLOAK_REALM=master KEYCLOAK_CLIENT_ID=miz \
+uv run uvicorn --reload --port=8030 rdb.main:app
+
+cd rdb/rdb-frontend
+VITE_API_PORT=8030 pnpm run dev --port 5130
+
+# 独立 TC 核心（与 RDB 共用端口，二选一启动）
+cd rdb/tc-backend
+POSTGRES_PORT=5430 TC_TAG_PROVIDER=local TC_AUTH_DISABLED=true \
 uv run uvicorn --reload --port=8030 tc.main:app
 
 cd rdb/tc-frontend
@@ -198,7 +210,7 @@ cd rdb/mh-frontend
 VITE_API_PORT=8033 pnpm run dev --port 5133
 ```
 
-TC 通过 `TC_METAHUB` 访问 MetaHub，默认值为 `localhost:8033`。
+RDB/TC 通过 `TC_METAHUB` 访问 MetaHub，默认值为 `localhost:8033`。
 
 ### tpl
 
@@ -253,7 +265,7 @@ EXTERNAL_FROZEN_STATUSES=pending_review,published,archived
 PUBLIC_BASE_URL=http://localhost:5131   # dac_web；tpl 为 http://localhost:5137
 ```
 
-TC 提供：
+RDB 应用提供（TC core 只保留基础 item API）：
 
 ```text
 GET    /api/nodes/source-candidates   # unlinked Source Items
@@ -275,12 +287,12 @@ GET    /api/nodes/contributions?source_system=...&source_id=...
 | 项目 | 约定 |
 |---|---|
 | 数据库 | 每个应用独立数据库：`dac`、`tc`、`metahub`、`tpl`、`rsp` |
-| TC schema | 启动时自动执行幂等 `tc/db/schema.sql`，并 seed 数据类型 |
+| TC/RDB schema | TC core 执行 `tc/db/schema.sql`；RDB 应用启动时再应用 `rdb/schema.sql`（内容/来源/文件/投影表）并 seed 数据类型 |
 | dac_web schema | `backend/dac_web/db/schema.sql`，使用 PostgreSQL 18 的 `uuidv7()` |
 | Keycloak | 后端校验 JWT；前端使用 `keycloak-js`，前端角色判断只用于 UI |
 | Keycloak 配置 | 环境变量统一为 `KEYCLOAK_*`；本地使用 realm `master`、client `miz`、URL `http://localhost:8080` |
 | 外部链接 | `EXTERNAL_SYSTEM`、`EXTERNAL_SYSTEM_URL`、`EXTERNAL_SYSTEM_UI_URL`、`EXTERNAL_FROZEN_STATUSES`、`PUBLIC_BASE_URL` |
-| TC frozen | `TC_FROZEN_STATUSES`（默认 `pending_review,published,archived`） |
+| RDB frozen | `RDB_FROZEN_STATUSES`（兼容 `TC_FROZEN_STATUSES`，默认 `pending_review,published,archived`） |
 | TC 角色 | `nodes:create`、`nodes:read_all`、`nodes:edit_any`、`nodes:review`、`nodes:visibility:{name}` |
 | 应用管理角色 | `tap:admin`（`dac_web` 由 `admin_role` 配置，默认 `tap:admin`） |
 | 敏感字段 | `creator_signature`、client secret、admin token 不得返回前端或写入日志 |
@@ -316,7 +328,8 @@ python3 tpl/scripts/test-integration.py
 - `dac_core`：[`dac_core/README.md`](./dac_core/README.md)
 - `dac_web`：[`dac_web/README.md`](./dac_web/README.md)、[`dac_web/doc/AGENTS.md`](./dac_web/doc/AGENTS.md)、[`dac_web/doc/GOALS.md`](./dac_web/doc/GOALS.md)
 - `rdb`：[`rdb/ReadMe.md`](./rdb/ReadMe.md)、[`rdb/docs/GOALS.md`](./rdb/docs/GOALS.md)、[`rdb/docs/GOALS-METAHUB.md`](./rdb/docs/GOALS-METAHUB.md)
-- TC：[`rdb/tc-backend/README.md`](./rdb/tc-backend/README.md)
+- TC core：[`rdb/tc-backend/README.md`](./rdb/tc-backend/README.md)
+- RDB app：[`rdb/rdb-backend/README.md`](./rdb/rdb-backend/README.md)
 - MetaHub：[`rdb/mh-backend/README.md`](./rdb/mh-backend/README.md)
 - `tpl`：[`tpl/README.md`](./tpl/README.md)、[`tpl/AGENTS.md`](./tpl/AGENTS.md)、[`tpl/doc/GOALS.md`](./tpl/doc/GOALS.md)
 

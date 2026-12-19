@@ -12,6 +12,7 @@ members = [
     "dac_web/backend",
     "rdb/mh-backend",
     "rdb/tc-backend",
+    "rdb/rdb-backend",
     "tpl/tpl-backend",
 ]
 

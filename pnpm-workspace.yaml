@@ -2,6 +2,7 @@ packages:
   - "dac_web/dac-frontend"
   - "rdb/mh-frontend"
   - "rdb/tc-frontend"
+  - "rdb/rdb-frontend"
   - "tpl/tpl-frontend"
 overrides:
   "@mizip/metahub": "workspace:*"
