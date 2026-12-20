@@ -8,7 +8,7 @@
 2. 子模块文档：
    - `dac_core/README.md`
    - `dac_web/README.md`、`dac_web/doc/AGENTS.md`
-   - `rdb/ReadMe.md`、`rdb/tc-backend/README.md`、`rdb/mh-backend/README.md`
+   - `rdb/ReadMe.md`、`rdb/tc-backend/README.md`、`rdb/tc-frontend/README.md`、`rdb/rdb-backend/README.md`、`rdb/mh-backend/README.md`
    - `tpl/AGENTS.md`、`tpl/README.md`
 3. `GOALS.md` 只表示方向与设想，不代表已实现。
 4. 文档与代码冲突时以代码为准；根文档只负责跨应用约定，子模块细节以子模块文档为准。
@@ -25,7 +25,7 @@ tap/
 └── tpl/          # tpl-backend/tpl-frontend，rsp-backend/rsp-frontend（暂缓）
 ```
 
-- `dac_core`、`dac_web`、`rdb`、`cat`、`tpl` 都是独立 Git 仓库，根仓库只记录 submodule 指针。
+- `dac_core`、`dac_web`、`rdb`、`tpl` 都是独立 Git 仓库，根仓库只记录 submodule 指针。
 - 修改子模块后，必须先在子模块内提交并推送，再回根仓库更新指针。不要在根仓库只改子模块文件而忘记提交子模块。
 - 不要从根仓库直接“修复”子模块的 Git 历史；跨仓库改动按子模块分别提交。
 - 根 `uv.lock`、`pnpm-lock.yaml` 属于协同开发配置。依赖或 workspace 变化后要同步更新并一起提交。
@@ -126,37 +126,48 @@ tpl/rsp-frontend
 - 如确需新增共享 Python 包，先明确包名、版本、workspace 关系和发布方式，不要从 `tpl`/`dac_web` 反向依赖 `rdb` 私有代码。
 - 跨应用数据交换使用 JSON/HTTP 契约；后端 Pydantic 模型是 API 边界，不要把数据库行对象直接暴露出去。
 
-### 5.2 通过 TC 复用资源存储
+### 5.2 通过 TC 核心 / RDB 应用复用资源存储
 
-`dac_web`、`tpl` 的目标是成为 TC 实例。优先复用：
+TC 核心包（`miz-tc` / `@mizip/tc`）只提供基础 item：节点 CRUD、标签目录、认证/权限/审阅/可见性。RDB 是独立下游应用（`rdb-backend` / `rdb-frontend`），负责类型化内容、查询/聚合、文件、source link/push 贡献。优先复用：
 
-- 节点 CRUD：`tc/routes/nodes/*`
-- 类型描述：`rdb-backend/rdb/content_types/registry.py`
-- 跨类型检索/聚合：`POST /api/nodes/query`、`POST /api/nodes/aggregate`
-- 文件：`/api/files`
-- 标签：MetaHub + `tc/services/metahub.py`
-- 权限与审阅：`tc/auth/*`
+- 基础 item CRUD：`tc/routes/nodes/*`（核心包）
+- 扩展元数据/状态路由：`rdb-backend/rdb/routes/nodes/meta.py`、`state.py`（先于 core 注册以覆盖核心路径）
+- 类型描述：`rdb-backend/rdb/content_types/registry.py`（RDB 应用）
+- 跨类型检索/聚合：`POST /api/nodes/query`、`POST /api/nodes/aggregate`（RDB 应用）
+- 文件：`/api/files`（RDB 应用）
+- 标签：`TC_TAG_PROVIDER=local` 本地目录，或 `TC_TAG_PROVIDER=metahub` 镜像 `tc/services/metahub.py`
+- 权限与审阅：`tc/auth/*`（核心包，所有下游复用）
 
-扩展 TC 类型时：
+下游应用创建自己的 TC 应用时，通过 `tc.app.create_app(extra_routers=..., startup_hooks=..., config_extra=...)` 组合；参考 `rdb-backend/rdb/app.py`。下游路由先注册，可覆盖核心的 `/api/nodes/`、`/{id}/meta`、`/{id}/state`；下游扩展数据放自己的表/JSONB，不改核心 `nodes` 表。
+
+扩展 RDB 类型时：
 
 1. 后端在 `rdb-backend/rdb/content_types/registry.py` 新增 `TypeDescriptor`。
 2. 用 `FieldSpec` 声明可检索/可聚合路径与稳定 `key`，这些 key 是跨类型比较的契约。
 3. 需要内容升级时提供 `upcast`。
-4. 前端在 `tc-frontend/src/modules/index.ts` 注册 `BaseProcessor`（viewer/editor/typeViewer）。
+4. 前端在 `rdb-frontend/src/modules/index.ts` 注册 `BaseProcessor`（viewer/editor/typeViewer）。
 5. 通过 `ui.component` 关联前后端渲染器。
-6. 不要 fork TC 的节点表或查询实现；下游差异放在 `nodes.content` JSONB 或应用自己的数据库中。
+6. 不要 fork TC 的节点表或查询实现；下游差异放在 RDB 自己的表/JSONB 或应用自己的数据库中。
 
-TC 的 descriptor 只负责投影，不限制 `content` 的原始结构。写入时会投影到 `node_fields`，并额外索引文本叶子到 `_content`。
+RDB 的 descriptor 只负责投影，不限制 `content` 的原始结构。写入时会投影到 `node_fields`，并额外索引文本叶子到 `_content`。
+
+### 5.2.1 独立 TC 核心
+
+- `TC_AUTH_DISABLED=true` 使用开发认证（`TC_DEV_USER_SUB` / `TC_DEV_USER_NAME` / `TC_DEV_ROLES`），前后端都不依赖 Keycloak；`/api/config` 返回 `auth_disabled` 及开发用户信息。
+- 独立 TC 不含 RDB 的 `profile/extensions`、`/api/types`、`/api/files`、`/api/nodes/query|aggregate`、source link/push 和类型渲染；这些属于 RDB 应用。
+- 独立 TC 与 RDB 共用 `5430/8030/5130`，二选一启动；根任务 `TC` 启动独立 TC。
 
 ### 5.3 前端复用
 
 - 复用 TC/MetaHub 时，通过包导出使用，不要复制 `src/`：
-  - `@mizip/tc` 导出 API、类型、`registry`、`BaseProcessor`、`NewResource`、`ResourceItem`、`Pagination` 等。
+  - `@mizip/tc` 导出认证/API helper、类型、`useNodeList`、UI helper、基础组件（`NewResource`、`ResourceItem`、`Pagination`、`TagsSelector`、`TagChip`、`Stack`、`Legend`）和基础页面（`MainPage`、`MySpace`、`ResourceDetail`、`TagSearchResult`、`TagAdmin`）。
   - `@mizip/metahub` 导出标签选择相关组件与 API。
+  - `registry`、`BaseProcessor` 和内容类型渲染器属于 `rdb-frontend` 应用，不属于 `@mizip/tc`。
 - 前端包同时提供 SPA 构建与库构建：
   - `pnpm build`：应用构建。
   - `pnpm build:svelte`：Svelte 包构建，输出 `dist-lib`。
-- 下游扩展内容类型时注册自己的 processor，不要把类型判断硬编码进 TC 页面。
+  - 发布包入口指向 `dist-lib`；monorepo 内通过 `source` export condition 直接消费 `src`（RDB 的 Vite/tsconfig 已启用），外部下游无需 TC 源码目录。
+- 下游扩展内容类型时注册自己的 processor，不要把类型判断硬编码进 TC 页面；RDB 的列表/详情页和 `ResourceItem` 由 `rdb-frontend` 自己提供。
 - 保持 Svelte 5 与路由约定；`dac_web` 大量使用 runes（`$state`、`$derived`、`$effect`），没有 Svelte stores。
 
 ## 6. 数据与存储边界
@@ -164,16 +175,17 @@ TC 的 descriptor 只负责投影，不限制 `content` 的原始结构。写入
 | 应用 | 默认数据库 | 主要存储 | 说明 |
 |---|---|---|---|
 | `dac_web` | `dac` | `nodes`、`histories`、`publishes`（已废弃） | 项目配置 JSONB；文件存储与 PostgreSQL 双模式，由 `DBSTORE` 控制 |
-| TC | `tc` | `nodes`、`node_tags`、`files`、`data_types`、`field_keys`、`node_fields` | schema 启动时自动应用，幂等 |
-| MetaHub | `metahub` | `clients`、`categories`、`tags`、`registered_nodes` | 标签树、下游客户端与节点登记 |
+| TC 核心 | `tc` | `nodes`、`node_tags`、`tag_categories`、`tag_catalog`、`tag_sync_state` | 只有基础 item 和本地标签目录；schema 启动时自动应用，幂等 |
+| RDB 应用 | `tc`（独立数据库实例或共享数据库） | `rdb_contents`、`rdb_source_links`、`node_contributions`、`files`、`data_types`、`field_keys`、`node_fields` | 启动时先应用 core schema 再应用 `rdb/schema.sql`；类型化内容/文件/source link/frozen 均归 RDB |
+| MetaHub | `metahub` | `clients`、`categories`、`tags`、`bindings`、`catalog_state` | 标签树、exposed 可见性、下游绑定与目录 revision；启动时幂等应用 schema |
 | TPL | `tpl` | `documents` | `plan_document` / `execution_document` 为 JSONB |
 | RSP | `rsp` | 16 张 FMEA 表 | 暂缓；`rpn` 是生成列 |
 
 约束：
 
 - 每个应用使用独立数据库，不要跨库直接查询。
-- TC 的 `nodes.content` 不强制 schema；需要检索的字段必须通过 descriptor 投影。
-- `dac_web` 与 TC 都有 `nodes` 表，但结构、权限、状态含义不同，不能直接共用同一张表或数据库。
+- TC 核心 `nodes` 只存基础字段，不存类型化内容；RDB 的 `rdb_contents.content` 不强制 schema，需要检索的字段必须通过 descriptor 投影到 `node_fields`。
+- `dac_web` 与 TC/RDB 都有 `nodes` 表，但结构、权限、状态含义不同，不能直接共用同一张表或数据库。
 - `tpl` 的文档只存实例数据，行为在 `tpl-frontend/src/lib/` 的注册类中（fields/values/structs/transforms）。不要把这些行为搬到后端或写死到 JSON 中。
 - `rsp` 的 `rpn` 为生成列，禁止直接 insert/update。
 - asyncpg 连接必须注册 UUID/JSONB codec；新增连接池时沿用各项目现有 `init` 方式。
@@ -211,7 +223,7 @@ nodes:visibility:<name>
 - TC 从 realm roles 与 `resource_access.miz.roles` 合并角色（当前 client 为 `miz`）。
 - 节点创建者始终可编辑/查看自己的节点，即使没有全局角色。
 - `dac_web` 使用 `tap:admin` 作为管理角色（`admin_role` 默认值），合并读取 realm roles 与 `resource_access.miz.roles`。
-- 应用管理角色统一为 `tap:admin`；内容/节点操作使用 TC 的 `nodes:*` 角色。
+- 应用管理角色统一为 `tap:admin`；内容/节点操作使用 TC 的 `nodes:*` 角色；MetaHub 目录/绑定编辑使用 `metahub:edit`，客户端与删除操作使用 `tap:admin`。
 
 ### 审阅状态
 
@@ -260,19 +272,26 @@ nodes:visibility:<name>
 - SSE 用于动作执行进度；`/mpl` 与 WebAgg 用于图形。
 - 前端路由使用 `sv-router`；不使用 Svelte stores。
 
-### TC
+### TC 核心与 RDB 应用
 
-- 启动时自动执行幂等 schema 并 seed `data_types`。
-- 内容类型在 `rdb-backend/rdb/content_types/registry.py` 集中定义；不要为单个下游在路由中硬编码类型逻辑。
-- 查询/聚合基于 `node_fields`，字段 key 是跨类型契约。
-- 文件上传后通过 `file_id` 关联节点，文件可见性继承节点。
-- 权限判断集中在 `auth/permissions.py` 和路由依赖中；新增路由必须复用这些依赖。
+- TC 核心启动时自动执行幂等 core schema（基础 item + 标签镜像）；`miz-tc` 通过 `create_app()` 供下游组合，下游路由先于 core 注册。
+- 独立 TC 支持 `TC_AUTH_DISABLED=true` 开发认证；默认 `TC_TAG_PROVIDER=local`，不需要 MetaHub 或 Keycloak。
+- 权限判断集中在 `tc/auth/permissions.py` 和路由依赖中；新增路由必须复用这些依赖。
+- RDB 应用启动时先应用 core schema，再应用 `rdb/schema.sql` 并 seed `data_types`；内容类型在 `rdb-backend/rdb/content_types/registry.py` 集中定义。
+- RDB 查询/聚合基于 `node_fields`，字段 key 是跨类型契约。
+- RDB 文件上传后通过 `file_id` 关联节点，文件可见性继承节点。
+- source link、frozen（`RDB_FROZEN_STATUSES`）、push/贡献、`rdb_contents`、`rdb_source_links` 都属于 RDB 应用，不属于 TC 核心。
 
 ### MetaHub
 
-- 标签按 client → category → 树状 tag 组织；`exposed` 决定下游是否可见。
-- `registered_nodes` 记录下游节点，不存节点内容。
-- TC 通过 MetaHub 展开父标签/后代标签，再查询自己的节点。
+- 标签按 client → category → 树状 tag 组织；父子关系限制在同一分类内，禁止循环与同级重名；`exposed` 决定下游是否可选，未暴露标签仍保留用于历史名称解析。
+- `bindings` 记录标签与下游节点（client、node UUID）的绑定，不存 link；节点 title/description/tags 缓存自 client 的 `GET /api/nodes/{id}/display`，支持手动 refresh。`clients.ui_url` 用于生成 `/items/{node_id}` 节点页链接。
+- 使用统一 Keycloak JWT 与 `MH_AUTH_DISABLED` 开发认证；`/api/config` 返回 `auth_disabled` 与用户权限。后端用 `metahub:edit` / `tap:admin` 强制校验，前端只做展示控制。
+- 快照 `GET /api/tags/snapshot?client=<key>` 是 schema v2，返回 revision、稳定 ref（`metahub:category:<uuid>` / `metahub:tag:<uuid>`）、`parent_ref`/`category_ref` 与 `exposed`。TC 按 `(provider_id, external_ref)` 镜像，不使用远端数字 ID。
+- TC 配置：`TC_METAHUB_CLIENT` 限定镜像 client，`TC_METAHUB_TOKEN` 对应 `METAHUB_SYNC_TOKEN` 读取快照；TC 管理页可手动 Sync now。
+- 深度检索分工：MetaHub 的 `POST /api/search/deep` 只计算关系（matched tags、related tags、bound node refs），不调用下游、不获取 item 内容；TC/RDB 的 `POST /api/nodes/deep-search` 消费关系结果并加载本地可见 item（标记 direct / related / bound）；标签搜索页默认走本地 `POST /api/nodes/by-tags` 匹配，点击页面上的 “Deep Search” 按钮才调用该接口。
+- TC/RDB 在 ResourceItem 的标签 chip 旁通过 `TC_METAHUB_UI`（默认 `http://localhost:5133`）直接跳转到 MetaHub `/tags/:ref`；标签搜索页不再放跳转按钮，也不向 MetaHub 查询绑定信息，绑定与缓存信息统一在 MetaHub 标签详情页展示。
+- MetaHub 前端使用列表式管理（Client、分类/标签表格、Bindings、Relation Search），不使用 graph 编辑器或 `window.prompt`。
 
 ### TPL
 
@@ -294,19 +313,30 @@ pnpm install
 # dac_core
 uv run pytest dac_core/tests
 
+# TC core / RDB 集成测试（需要 PostgreSQL 18，默认 localhost:5432/tc）
+cd rdb
+uv sync --all-packages --group dev
+uv run --all-packages --group dev pytest -q
+cd ..
+
 # 后端导入检查
 uv run python -c "import dac_web.main"
-uv run python -c "import tc.main"
+uv run python -c "import tc.main, rdb.main"
 uv run python -c "import metahub.main"
 
 # TPL / RSP 独立环境
 cd tpl/tpl-backend && uv run python -c "from tpl.main import app"
 cd tpl/rsp-backend && uv run python -c "from rsp_backend.main import app"
 
-# 前端检查（根 workspace）
+# 前端检查 / 构建（根 workspace）
 pnpm --filter @mizip/dac_web check
 pnpm --filter @mizip/tc check
+pnpm --filter @mizip/tc build:svelte
+pnpm --filter @mizip/rdb check
+pnpm --filter @mizip/rdb build
 pnpm --filter @mizip/metahub check
+pnpm --filter @mizip/metahub build:svelte
+pnpm --filter @mizip/metahub build
 pnpm --filter tpl-frontend check
 
 # RSP 前端
@@ -321,7 +351,7 @@ cd tpl/rsp-frontend && pnpm check
 
 1. 明确复用边界：共享库 / 服务 API / 前端包 / 仅复制契约。
 2. 确认目标项目属于哪个 workspace；更新成员、依赖、锁文件。
-3. 优先在 TC 增加 descriptor/processor，而不是复制节点表或查询逻辑。
+3. 通用能力优先复用 TC 核心；RDB 专属扩展放 `rdb-backend`/`rdb-frontend`（descriptor/processor），不要复制核心节点表或查询逻辑，也不要反向污染 TC 核心。
 4. 如涉及认证/审阅，先确认角色与状态映射，不要静默引入第二套语义。
 5. 跑单应用检查：
    - 后端导入检查
@@ -339,3 +369,4 @@ cd tpl/rsp-frontend && pnpm check
 - TPL/RSP 后端与 RSP 前端不在根 workspace。
 - `tpl` 已支持 Keycloak 登录与 `nodes:create` / `nodes:edit_any` / `tap:admin` 基础权限，尚无审阅模型。
 - `dac_web` 与 TC 都使用 `uuidv7()`，依赖 PostgreSQL 18+。
+- TC 深度检索依赖 MetaHub `POST /api/search/deep` 的关系结果（转发用户 JWT），MetaHub 不可用时回退为本地后代标签直接检索；TC 镜像仍支持离线保留上一次快照。

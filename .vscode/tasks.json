@@ -162,7 +162,8 @@
             "problemMatcher": ["$python"],
             "options": {
                 "env": {
-                    "POSTGRES_PORT": "5433"
+                    "POSTGRES_PORT": "5433",
+                    "MH_AUTH_DISABLED": "true"
                 }
             },
             "command": "until pg_isready -h localhost -p 5433; do echo 'Waiting for Postgres...'; sleep 1; done && uv run uvicorn --port=8033 metahub.main:app"

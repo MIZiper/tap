@@ -8,8 +8,9 @@ TAP 是一个“多应用协同开发”仓库：每个应用都可以独立运�
 |---|---|---|---|---|
 | `dac_core` | `miz-dac` | Python | DAC（Data Action Context）分析框架核心，支持桌面端与 Web 端 | 被 `dac_web` 使用 |
 | `dac_web` | `miz-dac_web` / `@mizip/dac_web` | FastAPI + Svelte 5 | DAC 网页版：分析会话、项目存储、可视化、Keycloak | 依赖 `dac_core` |
-| `rdb` | `miz-metahub` / `@mizip/metahub` | FastAPI + Svelte 5 | MetaHub：标签、分类、下游节点登记 | 被 `tc` 调用 |
-| `rdb` | `miz-tc` / `@mizip/tc` | FastAPI + Svelte 5 | TC（TemplateClient）：通用类型化资源存储、检索、聚合、文件、权限、审阅 | 可作为下游应用的数据层 |
+| `rdb` | `miz-metahub` / `@mizip/metahub` | FastAPI + Svelte 5 | MetaHub：标签目录、层级标签、exposed 可见性、下游绑定与深度检索 | 可选标签目录服务，被 TC 调用 |
+| `rdb` | `miz-tc` / `@mizip/tc` | FastAPI + Svelte 5 | TC（TemplateClient）核心包：基础 item、标签目录、认证/权限/审阅/可见性、可复用 `create_app()` 与 UI 组件 | 被 RDB 应用和独立 TC 使用 |
+| `rdb` | `miz-rdb` / `@mizip/rdb` | FastAPI + Svelte 5 | RDB 应用：类型化内容、JSONB、跨类型检索/聚合、文件、source link/push 贡献 | 依赖 TC 核心包 |
 | `tpl` | `tpl-backend` / `tpl-frontend` | FastAPI + Svelte 5 / Tauri 2 | 测试计划与执行记录（Web + 便携桌面版） | 当前独立 |
 | `tpl` | `rsp-backend` / `rsp-frontend` | FastAPI + Svelte 5 | 风险 / 方案 / 项目 FMEA 管理 | 当前暂缓开发 |
 
@@ -22,7 +23,9 @@ TAP 是一个“多应用协同开发”仓库：每个应用都可以独立运�
 ```text
 dac_web  ──> dac_core
 
-tc       ──> metahub
+rdb app  ──> tc（miz-tc / @mizip/tc）
+
+tc       ──(可选，TC_TAG_PROVIDER=metahub)──> metahub
 ```
 
 当前尚未发生、但需要逐步靠近的目标：
@@ -96,7 +99,7 @@ tpl/rsp-frontend
 |---|---:|---:|---:|---|---|
 | `dac_web` | 5431 | 8031 | 5131 | `miz` / `master` | DAC |
 | `rdb` TC | 5430 | 8030 | 5130 | `miz` / `master` | TC / TClient |
-| `rdb` MetaHub | 5433 | 8033 | 5133 | 无 | MetaHub |
+| `rdb` MetaHub | 5433 | 8033 | 5133 | `miz` / `master` | MetaHub |
 | `tpl` | 5437 | 8037 | 5137 | `miz` / `master` | TPL |
 | `tpl` RSP（暂缓） | 5439 | 8039 | 5139 | 无 | RSP（仅子模块） |
 | Keycloak | - | 8080 | - | realm `master` | 外部服务 |
@@ -107,7 +110,7 @@ tpl/rsp-frontend
 - `dac_core` 是库，没有固定端口。
 - Keycloak 统一使用 realm `master`、client `miz`，环境变量统一使用 `KEYCLOAK_*`。
 - `tpl` 已接入 Keycloak 登录/JWT（用于创建文档和关联 TC）；未配置 Keycloak 时仍可作为本地工具使用。
-- MetaHub 与 TC 是两个独立后端，可以分别启动，也可以使用根任务的 `RDB: Full`（或 `rdb/` 下的 `Full MHC`）。
+- MetaHub 与 TC 是两个独立后端，可以分别启动，也可以使用根任务的 `RDB: Full`（或 `rdb/` 下的 `Full MHC`）。MetaHub 使用统一 Keycloak 约定与 `MH_AUTH_DISABLED=true` 本地开发认证；`metahub:edit` 管理标签/分类/绑定，`tap:admin` 管理客户端与删除操作。
 - 根目录 `.vscode/tasks.json` 也提供了 `DAC`、`TC`、`MetaHub`、`RDB: Full`、`TPL` 组合任务。
 
 ## 快速开始
@@ -175,11 +178,12 @@ VITE_API_PORT=8031 pnpm run dev --port 5131
 
 在 `rdb/` 下使用 VS Code 任务：
 
-- MetaHub：`(MetaHub) PostgreSQL`、`(MetaHub) backend`、`(MetaHub) frontend`，或组合任务 `MetaHub`
-- RDB：`(RDB) PostgreSQL`、`(RDB) backend`、`(RDB) frontend`，或组合任务 `RDB`
-- 两者一起：`Full MHC`
+- MetaHub：`MetaHub: PostgreSQL`、`MetaHub: backend`、`MetaHub: frontend`，或组合任务 `MetaHub`
+- RDB：`RDB: PostgreSQL`、`RDB: backend`、`RDB: frontend`，或组合任务 `RDB`
+- 两者一起：`RDB: Full`
+- 独立 TC：根目录任务 `TC`（使用 RDB 相同端口，二选一启动，`TC_AUTH_DISABLED=true`）
 
-RDB 是独立下游应用，依赖可发布的 TC 核心包（`miz-tc` / `@mizip/tc`）。
+RDB 是独立下游应用，依赖可发布的 TC 核心包（`miz-tc` / `@mizip/tc`）。TC 核心包也可以单独运行，仅提供基础 item、标签目录、权限/审阅和可见性，不包含 RDB 的类型化内容、文件、查询/聚合或 source link。
 
 手动等价命令：
 
@@ -204,13 +208,14 @@ VITE_API_PORT=8030 pnpm run dev --port 5130
 
 # MetaHub
 cd rdb/mh-backend
-POSTGRES_PORT=5433 uv run uvicorn --reload --port=8033 metahub.main:app
+POSTGRES_PORT=5433 MH_AUTH_DISABLED=true \
+uv run uvicorn --reload --port=8033 metahub.main:app
 
 cd rdb/mh-frontend
 VITE_API_PORT=8033 pnpm run dev --port 5133
 ```
 
-RDB/TC 通过 `TC_METAHUB` 访问 MetaHub，默认值为 `localhost:8033`。
+RDB/TC 通过 `TC_METAHUB` 访问 MetaHub，默认值为 `localhost:8033`。TC 镜像 MetaHub 目录时使用 `TC_TAG_PROVIDER=metahub`；可用 `TC_METAHUB_CLIENT=<client key>` 只同步某个客户端的标签，并用 `TC_METAHUB_TOKEN` / `METAHUB_SYNC_TOKEN` 做服务端同步认证。快照使用稳定 ref（`metahub:tag:<uuid>` / `metahub:category:<uuid>`），TC 按 ref 映射本地标签；下游选择器只展示 `exposed=true` 的标签。MetaHub 的 `POST /api/search/deep` 只计算标签/绑定关系，不抓取 item；TC/RDB 的 `POST /api/nodes/deep-search` 消费关系结果并显示本地可见资源。Binding 不保存 link，节点页地址由 client 的 `ui_url` 生成；description/title/tags 缓存自 client 的 `/api/nodes/{id}/display` 并支持手动刷新。TC/RDB 资源列表的标签 chip 旁直接显示到 MetaHub `/tags/:ref` 的跳转链接（`TC_METAHUB_UI` 默认 `http://localhost:5133`），标签搜索页不再重复放跳转按钮；不向 MetaHub 查询绑定信息，所有绑定内容都在 MetaHub 页面展示。
 
 ### tpl
 
@@ -242,13 +247,13 @@ VITE_API_PORT=8037 pnpm run dev --port 5137
 
 ## 外部链接与状态
 
-当前 `dac_web` 和 `tpl` 可以通过外部系统关联已存在的 TC 节点：
+当前 `dac_web` 和 `tpl` 可以通过外部系统关联 RDB 应用中的已存在 item（TC 核心 item + RDB 扩展）：
 
-1. 用户在 TC 中创建统一的 **Source Item**（`SourceItem.v00`），只填标题、描述、标签和可见性。
+1. 用户在 RDB 应用中创建统一的 **Source Item**（`SourceItem.v00`），只填标题、描述、标签和可见性。
 2. 用户在应用中执行“关联 TC 节点”，从“未链接的 Source Item”中选择；source 应用在链接请求中带上具体 `data_type`。
-3. TC 原子写入来源链接并回填类型（`dac_web.project`、`tpl.plan`、`tpl.log`），应用保存外部节点 ID、链接和状态缓存。
-4. TC 拥有发布后的标题、描述、标签和状态；应用只读取状态。TC 详情页显示来源应用和跳转链接。
-5. TC 状态属于 frozen 集合、或节点 `frozen` 为真时，应用对应资源变只读，`/push/data` 也会拒绝写入。
+3. RDB 应用在自己的 `rdb_source_links` / `rdb_contents` 表中原子写入来源链接并回填类型（`dac_web.project`、`tpl.plan`、`tpl.log`），应用保存外部节点 ID、链接和状态缓存。
+4. TC 核心拥有基础 item 的标题、描述、标签和状态；RDB 提供扩展元数据/状态接口，应用只读取状态。RDB 详情页显示来源应用和跳转链接。
+5. 状态属于 RDB `RDB_FROZEN_STATUSES` 集合、或节点 `frozen` 为真时，应用对应资源变只读，`/push/data` 也会拒绝写入。
 6. `dac_web` 的只读项目仍允许 **Save As**，创建一份不带 TC 链接的新项目。
 
 `dac_web` 还可以把分析结果（目前支持 `TimeData` / `FreqDomainData`）通过 `Push data to TC` action 推送为 `Tabular.v00`。多个项目可以向同一个 item 追加内容，TC 用 `node_contributions` 记录每个来源。
@@ -265,7 +270,7 @@ EXTERNAL_FROZEN_STATUSES=pending_review,published,archived
 PUBLIC_BASE_URL=http://localhost:5131   # dac_web；tpl 为 http://localhost:5137
 ```
 
-RDB 应用提供（TC core 只保留基础 item API）：
+RDB 应用提供以下扩展 API（TC core 只保留基础 item API）：
 
 ```text
 GET    /api/nodes/source-candidates   # unlinked Source Items
@@ -303,16 +308,26 @@ GET    /api/nodes/contributions?source_system=...&source_id=...
 ```bash
 # Python 入口可导入
 uv run python -c "import dac_web.main"
-uv run python -c "import tc.main"
+uv run python -c "import tc.main, rdb.main"
 uv run python -c "import metahub.main"
 
 cd tpl/tpl-backend && uv run python -c "from tpl.main import app"
 cd tpl/rsp-backend && uv run python -c "from rsp_backend.main import app"
 
+# TC core / RDB 集成测试（需要 PostgreSQL 18，默认连接 localhost:5432/tc）
+cd rdb
+uv sync --all-packages --group dev
+uv run --all-packages --group dev pytest -q
+
 # 前端类型检查 / 构建（根 workspace 成员）
 pnpm --filter @mizip/dac_web check
 pnpm --filter @mizip/tc check
+pnpm --filter @mizip/tc build:svelte
+pnpm --filter @mizip/rdb check
+pnpm --filter @mizip/rdb build
 pnpm --filter @mizip/metahub check
+pnpm --filter @mizip/metahub build:svelte
+pnpm --filter @mizip/metahub build
 pnpm --filter tpl-frontend check
 
 # 不在根 workspace 的 RSP 前端
@@ -329,8 +344,9 @@ python3 tpl/scripts/test-integration.py
 - `dac_web`：[`dac_web/README.md`](./dac_web/README.md)、[`dac_web/doc/AGENTS.md`](./dac_web/doc/AGENTS.md)、[`dac_web/doc/GOALS.md`](./dac_web/doc/GOALS.md)
 - `rdb`：[`rdb/ReadMe.md`](./rdb/ReadMe.md)、[`rdb/docs/GOALS.md`](./rdb/docs/GOALS.md)、[`rdb/docs/GOALS-METAHUB.md`](./rdb/docs/GOALS-METAHUB.md)
 - TC core：[`rdb/tc-backend/README.md`](./rdb/tc-backend/README.md)
+- TC frontend：[`rdb/tc-frontend/README.md`](./rdb/tc-frontend/README.md)
 - RDB app：[`rdb/rdb-backend/README.md`](./rdb/rdb-backend/README.md)
-- MetaHub：[`rdb/mh-backend/README.md`](./rdb/mh-backend/README.md)
+- MetaHub：[`rdb/mh-backend/README.md`](./rdb/mh-backend/README.md)、[`rdb/mh-frontend/README.md`](./rdb/mh-frontend/README.md)
 - `tpl`：[`tpl/README.md`](./tpl/README.md)、[`tpl/AGENTS.md`](./tpl/AGENTS.md)、[`tpl/doc/GOALS.md`](./tpl/doc/GOALS.md)
 
 `GOALS.md` 描述方向与设想，不代表已经实现；发生冲突时以代码和根 `AGENTS.md` 为准。
@@ -338,7 +354,7 @@ python3 tpl/scripts/test-integration.py
 ## 已知缺口
 
 - `dac_web`、`tpl` 已支持关联 TC 节点，但内容和运行逻辑仍保存在各自应用，尚未成为完整 TC 实例。
-- Keycloak realm/client 与环境变量名已统一，角色命名统一为 `nodes:*` 与 `tap:admin`。
+- Keycloak realm/client 与环境变量名已统一，角色命名统一为 `nodes:*`、`metahub:edit` 与 `tap:admin`。
 - TC 状态通过链接控制应用只读；应用自身的旧发布状态已废弃。
 - 缺少统一的前端外壳、API client 和跨应用导航。
 - 根 workspace 未覆盖 TPL/RSP 后端和 RSP 前端。
